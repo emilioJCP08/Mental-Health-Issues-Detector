@@ -1,10 +1,12 @@
+import os
 import re
 import torch
 import joblib
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from transformers import (
     AutoTokenizer,
@@ -13,10 +15,15 @@ from transformers import (
 
 
 # ============================================================
-# CONFIGURACION
+# CONFIGURACIÓN
 # ============================================================
 
-MODEL_PATH = "./mentalroberta_mental_health"
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+MODEL_PATH = os.path.join(
+    BASE_DIR,
+    "mentalroberta_mental_health"
+)
 
 
 # ============================================================
@@ -26,15 +33,20 @@ MODEL_PATH = "./mentalroberta_mental_health"
 print("Cargando modelo...")
 
 model = AutoModelForSequenceClassification.from_pretrained(
-    MODEL_PATH
+    MODEL_PATH,
+    local_files_only=True
 )
 
 tokenizer = AutoTokenizer.from_pretrained(
-    MODEL_PATH
+    MODEL_PATH,
+    local_files_only=True
 )
 
 label_encoder = joblib.load(
-    f"{MODEL_PATH}/label_encoder.pkl"
+    os.path.join(
+        MODEL_PATH,
+        "label_encoder.pkl"
+    )
 )
 
 device = torch.device(
@@ -55,7 +67,10 @@ print("Clases:", list(label_encoder.classes_))
 
 app = FastAPI(
     title="Mental Health MentalRoBERTa API",
-    description="API para clasificación de publicaciones en inglés mediante MentalRoBERTa"
+    description=(
+        "API local para clasificación de publicaciones "
+        "en inglés mediante MentalRoBERTa."
+    )
 )
 
 
@@ -65,10 +80,10 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=["http://localhost:9000"],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
 )
 
 
@@ -78,11 +93,15 @@ app.add_middleware(
 
 class TextRequest(BaseModel):
 
-    text: str
+    text: str = Field(
+        ...,
+        min_length=1,
+        max_length=10000
+    )
 
 
 # ============================================================
-# FUNCION DE PREDICCION
+# FUNCIÓN DE PREDICCIÓN
 # ============================================================
 
 def predict(text):
@@ -96,7 +115,7 @@ def predict(text):
     if not text.strip():
 
         raise ValueError(
-            "El texto introducido esta vacio."
+            "El texto introducido está vacío."
         )
 
     # --------------------------------------------------------
@@ -122,7 +141,7 @@ def predict(text):
     ).strip()
 
     # --------------------------------------------------------
-    # Tokenizacion
+    # Tokenización
     # --------------------------------------------------------
 
     inputs = tokenizer(
@@ -175,7 +194,9 @@ def predict(text):
 
     for i in range(len(probabilities)):
 
-        class_name = label_encoder.inverse_transform([i])[0]
+        class_name = label_encoder.inverse_transform(
+            [i]
+        )[0]
 
         class_probabilities[class_name] = round(
             float(probabilities[i]),
@@ -215,21 +236,43 @@ def predict_endpoint(request: TextRequest):
 
         return result
 
-    except Exception as e:
+    except ValueError as e:
 
-        return {
-            "error": str(e)
-        }
+        raise HTTPException(
+            status_code=400,
+            detail=str(e)
+        )
+
+    except Exception:
+
+        raise HTTPException(
+            status_code=500,
+            detail="Error interno al realizar la predicción."
+        )
 
 
 # ============================================================
-# ENDPOINT DE PRUEBA
+# ENDPOINT DE SALUD
+# ============================================================
+
+@app.get("/health")
+def health():
+
+    return {
+        "status": "ok"
+    }
+
+
+# ============================================================
+# PÁGINA PRINCIPAL
 # ============================================================
 
 @app.get("/")
 def root():
 
-    return {
-        "status": "ok",
-        "message": "Mental Health MentalRoBERTa API funcionando correctamente."
-    }
+    return FileResponse(
+        os.path.join(
+            BASE_DIR,
+            "index.html"
+        )
+    )

@@ -1,0 +1,6 @@
+fastapi==0.141.1
+uvicorn==0.52.4
+transformers==5.15.1
+scikit-learn==1.6.1
+joblib==1.5.3
+torch==2.13.0
